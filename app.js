@@ -96,7 +96,7 @@ const state = {
   view: "home", sheetState: "peek",
   route: null, routeDir: 0, bus: null, stop: null, journey: null,
   followReg: null, myPos: null, alertWatch: null,
-  favourites: store.get("favs",[]), recents: store.get("recents",[]), savedJourneys: store.get("journeys",[]),
+  favourites: (v=>Array.isArray(v)?v:[])(store.get("favs",[])), recents: (v=>Array.isArray(v)?v:[])(store.get("recents",[])), savedJourneys: (v=>Array.isArray(v)?v:[])(store.get("journeys",[])),
   counts: {all:0,city:0,district:0,offDuty:0},
   searchSeq: 0, tickTimer: null,
 };
@@ -124,6 +124,11 @@ function openDialog(html){
   $("#dlgBack").addEventListener("click",e=>{ if(e.target.id==="dlgBack") closeDialog(); });
 }
 function closeDialog(){ $("#dialogRoot").innerHTML=""; }
+document.addEventListener("click",e=>{
+  if(e.target.closest("[data-close-dialog]")) closeDialog();
+  const rr=e.target.closest("[data-retry-route]"); if(rr&&state.routeNum) openRoute(state.routeNum);
+  if(e.target.closest("[data-retry-stop]")&&state.stop) openStop(state.stop);
+});
 async function shareLink(title, url){
   try{
     if(navigator.share){ await navigator.share({title, url}); return; }
@@ -145,10 +150,10 @@ function setUrl(params){ history.replaceState(null,"",deepUrl(params)); }
 async function api(path, params={}){
   const u=new URL(API+path); u.searchParams.set("system","tgsrtc");
   Object.entries(params).forEach(([k,v])=>{ if(v!==undefined&&v!==null&&v!=="") u.searchParams.set(k,v); });
-  const r=await fetch(u); if(!r.ok) throw new Error("API "+r.status);
+  const r=await fetch(u,{signal:AbortSignal.timeout(15000)}); if(!r.ok) throw new Error("API "+r.status);
   return r.json();
 }
-async function fetchJSON(url){ const r=await fetch(url,{cache:"no-store"}); if(!r.ok) throw new Error(r.status); return r.json(); }
+async function fetchJSON(url){ const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(15000)}); if(!r.ok) throw new Error(r.status); return r.json(); }
 
 /* ---------------- map ---------------- */
 let map, tileLayer, routeLine=null, routeStopsLayer=null, journeyLayer=null, stopDotsLayer=null, terminiLayer=null, trafficLayer=null, myMarker=null, busCanvas=null;
@@ -160,11 +165,11 @@ const TILES={
   fallback:{url:"https://tile.openstreetmap.org/{z}/{x}/{y}.png",maxZoom:19,attr:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}
 };
 function mapThemeDark(){
-  if(state.mapStyle==="dark") return true;
-  if(state.mapStyle==="standard"||state.mapStyle==="satellite") return false;
+  if(state.mapStyle==="satellite") return false;
+  if(state.mapStyle==="dark"||state.layers.dark) return true;
   if(state.a11y.theme==="dark") return true;
   if(state.a11y.theme==="light") return false;
-  return state.layers.dark || matchMedia("(prefers-color-scheme: dark)").matches;
+  return matchMedia("(prefers-color-scheme: dark)").matches;
 }
 let tileLabelLayer=null, tileFallbackUsed=false;
 function setTiles(){
@@ -175,7 +180,7 @@ function setTiles(){
   if(tileLabelLayer){ map.removeLayer(tileLabelLayer); tileLabelLayer=null; }
   const mapEl=$("#map"); mapEl.classList.add("tiles-loading");
   tileLayer=L.tileLayer(th.url,{attribution:th.attr+' · Live data <a href="https://maps.reclaim.city/tgsrtc/" target="_blank" rel="noopener">reclaim.city</a>',maxZoom:th.maxZoom||19,subdomains:th.subdomains||"abc",updateWhenIdle:false,keepBuffer:3}).addTo(map);
-  tileLayer.on("load",()=>mapEl.classList.remove("tiles-loading"));
+  tileLayer.on("load",()=>mapEl.classList.remove("tiles-loading")); setTimeout(()=>mapEl.classList.remove("tiles-loading"),9000);
   tileLayer.on("loading",()=>mapEl.classList.add("tiles-loading"));
   let tileErrors=0;
   tileLayer.on("tileerror",()=>{
@@ -185,7 +190,7 @@ function setTiles(){
       const fb=TILES.fallback;
       if(tileLayer) map.removeLayer(tileLayer);
       tileLayer=L.tileLayer(fb.url,{attribution:fb.attr+' · Live data <a href="https://maps.reclaim.city/tgsrtc/" target="_blank" rel="noopener">reclaim.city</a>',maxZoom:fb.maxZoom,keepBuffer:3}).addTo(map);
-      tileLayer.on("load",()=>mapEl.classList.remove("tiles-loading"));
+      tileLayer.on("load",()=>mapEl.classList.remove("tiles-loading")); setTimeout(()=>mapEl.classList.remove("tiles-loading"),9000);
       tileLayer.bringToBack();
     }
   });
@@ -196,24 +201,26 @@ function setTiles(){
 }
 /* Keep the subject in the visible map area above the mobile sheet, not behind it */
 function sheetObstructionPx(){
-  if(window.innerWidth>=900) return 0;
+  if(window.innerWidth>=900) return 0; /* desktop obstruction is horizontal: see panelObstructionPx */
   const sheet=$("#sheet"); if(!sheet) return 0;
   return sheet.getBoundingClientRect().height + 64; /* sheet + bottom nav */
 }
+function panelObstructionPx(){ return window.innerWidth>=900 ? 452 : 0; } /* left panel 424 + margins */
 function flyToVisible(latlng,zoom){
   const z=zoom||map.getZoom();
-  const obs=sheetObstructionPx();
-  if(!obs){ map.flyTo(latlng,z,{duration:state.a11y.motion?0:0.7}); return; }
+  const obs=sheetObstructionPx(), left=panelObstructionPx();
+  if(!obs&&!left){ map.flyTo(latlng,z,{duration:state.a11y.motion?0:0.7}); return; }
   const top=150; /* topbar + scope */
-  const delta=Math.max(0,(obs-top)/2);
-  const p=map.project(latlng,z).add([0,delta]);
+  const dy=Math.max(0,(obs-top)/2);
+  const dx=left?-(left/2):0; /* subject sits in visible area right of panel */
+  const p=map.project(latlng,z).add([dx,dy]);
   map.flyTo(map.unproject(p,z),z,{duration:state.a11y.motion?0:0.7});
 }
 function fitVisible(bounds){
   const obs=sheetObstructionPx();
   map.flyToBounds(bounds,{duration:state.a11y.motion?0:0.7,
-    paddingTopLeft:[18,158],
-    paddingBottomRight:[18,obs?obs+18:24]});
+    paddingTopLeft:[panelObstructionPx()?panelObstructionPx()+18:18,158],
+    paddingBottomRight:[84,obs?obs+18:24]});
 }
 function visibleBuses(){
   return state.buses.filter(b=>{
@@ -356,7 +363,7 @@ function drawTermini(stops){
   if(!state.layers.termini || !stops?.length) return;
   terminiLayer=L.layerGroup([stops[0],stops[stops.length-1]].map((s,i)=>
     L.marker([s.lat,s.lon],{icon:L.divIcon({className:"",html:`<div style="background:${i?"#c1272d":"#0d7a43"};color:#fff;font-weight:900;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.4);width:30px;height:30px;border-radius:50% 50% 50% 4px;transform:rotate(-45deg);display:grid;place-items:center"><span style="transform:rotate(45deg)">${i?"B":"A"}</span></div>`,iconSize:[30,30],iconAnchor:[15,28]})})
-      .bindTooltip(s.name)
+      .bindTooltip(esc(s.name))
   )).addTo(map);
 }
 function drawRouteLine(stops){
@@ -466,7 +473,7 @@ async function loadAlerts(){
     renderAdvisoryBanner(); drawTraffic();
   }catch{ state.alerts=[]; }
 }
-function renderAdvisoryBanner(){
+function renderAdvisoryBanner(){ if(typeof checkNotifySubs==="function") checkNotifySubs();
   const b=$("#advisoryBanner");
   if(!state.alerts.length){ b.hidden=true; return; }
   const sig=state.alerts.length+":"+(state.alerts[0].place||"");
@@ -496,7 +503,7 @@ function advisoriesForRoute(route){
 }
 function advisoryCardHTML(list){
   if(!list?.length) return "";
-  return list.map(a=>`<div class="advisory-card"><b>⚠ Road advisory — ${esc(a.place||"Hyderabad")}</b><br>${esc(String(a.text||"").replace(/\s+/g," ").slice(0,340))}${String(a.text||"").length>340?"…":""}<br><small>${esc(a.agency||"Hyderabad Traffic Police")}</small>${a.source_url?` · <a href="${esc(a.source_url)}" target="_blank" rel="noopener">Official post</a>`:""}</div>`).join("");
+  return list.map(a=>`<div class="advisory-card"><b>⚠ Road advisory — ${esc(a.place||"Hyderabad")}</b><br>${esc(String(a.text||"").replace(/\s+/g," ").slice(0,340))}${String(a.text||"").length>340?"…":""}<br><small>${esc(a.agency||"Hyderabad Traffic Police")}</small>${a.source_url?` · <a href="${/^https:/.test(a.source_url||"")?esc(a.source_url):"#"}" target="_blank" rel="noopener">Official post</a>`:""}</div>`).join("");
 }
 
 /* ---------------- sheet & navigation ---------------- */
@@ -540,6 +547,13 @@ function refreshCurrent(){
   else if(state.view==="bus"&&state.bus) openBus(state.bus.veh,{keepUrl:true});
   else if(state.view==="stop"&&state.stop) openStop(state.stop,{keepUrl:true});
   else if(state.view==="saved") showSaved();
+  else if(state.view==="more") showMore();
+  else if(state.view==="dashboard") showDashboard();
+  else if(state.view==="filters") showFilters();
+  else if(state.view==="layers") showLayers();
+  else if(state.view==="a11y") showA11y();
+  else if(state.view==="advisories") showAdvisories();
+  else if(state.view==="journey") showJourney($("#jFrom")?.value||"",$("#jTo")?.value||"");
   else if(state.view==="home") goHome(true);
 }
 const QUICK=[["Koti","కోటి"],["Charminar","చార్మినార్"],["Secunderabad","సికింద్రాబాద్"],["Hitech City","హైటెక్ సిటీ"],["Miyapur","మియాపూర్"],["LB Nagar","ఎల్‌బి నగర్"],["Uppal","ఉప్పల్"],["Mehdipatnam","మెహదీపట్నం"],["Airport Pushpak","ఎయిర్‌పోర్ట్"]];
@@ -617,7 +631,7 @@ async function runSearch(q,submit=false){
   const jm=q.match(/^(.+?)\s+to\s+(.+?)(?:\s+at\s+(.+))?$/i);
   const jobs=[];
   const isReg=REG_RE.test(q.replace(/\s/g,""));
-  const isRoute=ROUTE_RE.test(q.replace(/\s/g,"")) && /\d/.test(q);
+  const isRoute=ROUTE_RE.test(q.replace(/\s/g,"")) && /\d/.test(q) && !/^(TS|TG|AP)\d/i.test(q.replace(/\s/g,""));
   if(isRoute) jobs.push(api("/route",{route:q.toUpperCase()}).then(d=>({route:d})).catch(()=>({})));
   if(isReg) jobs.push(api("/buses",{bus:q.replace(/\s/g,"").toUpperCase()}).then(d=>({busApi:d})).catch(()=>({})));
   jobs.push(api("/stops",{q,limit:10}).then(d=>({stops:d})).catch(()=>({})));
@@ -672,9 +686,9 @@ async function runSearch(q,submit=false){
       if(seq!==state.searchSeq||!A?.fleet) return;
       const qUp=q.replace(/\s/g,"").toUpperCase();
       const hits=Object.entries(A.fleet.b).filter(([plate])=>plate.toUpperCase().includes(qUp)&&!state.byReg.has(plate)).slice(0,6);
-      if(hits.length) box.innerHTML+=`<h3 class="group-title">Not on the road now</h3>`+hits.map(([plate,v])=>`
+      if(hits.length) box.insertAdjacentHTML("beforeend",`<h3 class="group-title">Not on the road now</h3>`+hits.map(([plate,v])=>`
         <div class="row"><span class="plate">${esc(plate)}</span><span class="grow"><span class="title">${esc(v[0])} · ${esc(v[1])}</span>
-        <span class="sub" style="display:block">Last seen ${fmtDate8(v[5])} · ran ${esc(v[6])} days · not reporting GPS now</span></span></div>`).join("");
+        <span class="sub" style="display:block">Last seen ${fmtDate8(v[5])} · ran ${esc(v[6])} days · not reporting GPS now</span></span></div>`).join(""));
     }).catch(()=>{});
   }
   bindBusRows(box);
@@ -721,11 +735,11 @@ async function loadFavWidget(){
 }
 /* ---------------- route panel ---------------- */
 async function openRoute(routeNum,{keepUrl=false}={}){
-  state.view="route";
+  state.view="route"; state.routeNum=routeNum; state.routeLive=null;
   view(`<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>`,{sheet:"half",nav:"search"});
   let d;
   try{ d=await api("/route",{route:String(routeNum).toUpperCase()}); }
-  catch{ view(headHTML("Route "+esc(routeNum),"Could not load this route.")+`<div class="empty">Route not found or network problem.<br><button class="btn primary" style="margin-top:10px" onclick="openRoute('${esc(routeNum)}')">${esc(t("retry"))}</button></div>`,{sheet:"half"}); return; }
+  catch{ view(headHTML("Route "+esc(routeNum),"Could not load this route.")+`<div class="empty">Route not found or network problem.<br><button class="btn primary" style="margin-top:10px" data-retry-route>${esc(t("retry"))}</button></div>`,{sheet:"half"}); return; }
   if(!d.directions?.length){ view(headHTML("Route "+esc(routeNum))+`<div class="empty">${esc(t("noMatches"))}</div>`,{sheet:"half"}); return; }
   d.directions.sort((a,b)=>(b.trips_a_day||0)-(a.trips_a_day||0));
   state.route=d; if(!keepUrl) state.routeDir=0;
@@ -1026,7 +1040,7 @@ async function openStop(stop,{keepUrl=false}={}){
     if(state.view!=="stop") return;
     renderDepartures(d,stop);
   }catch{
-    const el=$("#depBoard"); if(el) el.innerHTML=`<div class="empty">Departures could not load. <button class="btn" onclick="openStop(state.stop)">${esc(t("retry"))}</button></div>`;
+    const el=$("#depBoard"); if(el) el.innerHTML=`<div class="empty">Departures could not load. <button class="btn" data-retry-stop>${esc(t("retry"))}</button></div>`;
   }
 }
 function renderDepartures(d,stop){
@@ -1133,7 +1147,7 @@ function showJourney(from="",to="",atText=""){
   const suggestFor=(input)=>{
     let deb=null;
     input.addEventListener("input",()=>{ clearTimeout(deb); deb=setTimeout(async()=>{
-      const q=input.value.trim(); const box=$("#jSuggest");
+      const q=input.value.trim(); const box=$("#jSuggest"); if(document.activeElement!==input){box.innerHTML="";return;}
       if(q.length<2){ box.innerHTML=""; return; }
       try{
         const d=await api("/stops",{q,limit:7});
@@ -1157,11 +1171,11 @@ function showJourney(from="",to="",atText=""){
     }catch{ box.innerHTML=`<div class="empty">Nearby stops could not load.</div>`; }
   });
   $("#jFind").onclick=()=>runJourney(mode);
-  if(from&&to) runJourney("now");
+  if(from&&to){ if(atText){ const m=String(atText).match(/(\d{1,2})[:.](\d{2})/); if(m){ mode="leave"; $$("[data-jmode]").forEach(x=>x.classList.toggle("active",x.dataset.jmode==="leave")); $("#jDateTime").hidden=false; $("#jTime").value=String(m[1]).padStart(2,"0")+":"+m[2]; } } runJourney(mode); }
 }
 async function runJourney(mode="now"){
   const from=$("#jFrom").value.trim(), to=$("#jTo").value.trim();
-  const sug=$("#jSuggest"); if(sug) sug.innerHTML="";
+  const sug=$("#jSuggest"); if(sug) sug.innerHTML=""; if(document.activeElement) document.activeElement.blur();
   const box=$("#jResults");
   if(!from||!to){ toast("Type both From and To"); return; }
   box.innerHTML=`<div class="skeleton"></div><div class="skeleton"></div>`;
@@ -1208,7 +1222,7 @@ function renderJourney(d,from,to){
     const badges=(sel.legs||[]).filter(l=>l.bus).map(l=>l.bus).join(" → ");
     const firstBoard=(sel.legs||[]).find(l=>l.bus);
     box.innerHTML=`
-    <div class="sticky-itin"><div class="itin-summary-top"><b>${sel.total_min} min</b><span>${esc(sel.leave)}–${esc(sel.arrive)}</span><span class="route-badge itin-badge">${esc(badges)}</span></div>
+    <div class="sticky-itin"><div style="font-weight:900;color:var(--green)">🚌 Available buses: ${opts.length} option${opts.length>1?"s":""} · Next bus: ${esc(firstBoard?.bus||"")} from ${esc(firstBoard?.board||"")} at ${esc(firstBoard?.board_at||"")}${leaveEpoch(firstBoard?.board_at)?" (in "+Math.max(0,Math.round((leaveEpoch(firstBoard.board_at)-nowS())/60))+" min)":""}</div><div class="itin-summary-top"><b>${sel.total_min} min</b><span>${esc(sel.leave)}–${esc(sel.arrive)}</span><span class="route-badge itin-badge">${esc(badges)}</span></div>
       <div class="itin-summary-sub">Board ${esc(firstBoard?.board||"")} at ${esc(firstBoard?.board_at||"")} · walk ${sel.walk_min} min total${firstBoard?.every_min?" · every ~"+firstBoard.every_min+" min":""} · fare not published in open data</div>
       <div class="btn-row" style="margin:8px 0 0">
         <button type="button" class="btn" id="jSave">★ Save</button>
@@ -1301,7 +1315,7 @@ async function drawJourneyMap(d,opt){
   const A=[d.from.lat,d.from.lon], B=[d.to.lat,d.to.lon];
   bounds.push(A,B);
   const pin=(p,label,color)=>L.marker(p,{icon:L.divIcon({className:"",html:`<div style="background:${color};color:#fff;font-weight:900;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.4);width:32px;height:32px;border-radius:50% 50% 50% 4px;transform:rotate(-45deg);display:grid;place-items:center"><span style="transform:rotate(45deg)">${label}</span></div>`,iconSize:[32,32],iconAnchor:[16,30]})});
-  layers.push(pin(A,"A","#0d7a43").bindTooltip(d.from.name), pin(B,"B","#c1272d").bindTooltip(d.to.name));
+  layers.push(pin(A,"A","#0d7a43").bindTooltip(esc(d.from.name)), pin(B,"B","#c1272d").bindTooltip(esc(d.to.name)));
   // resolve board/alight coords for solid leg lines (straight-line guide, labelled in UI copy)
   const busLegs=(opt.legs||[]).filter(l=>l.bus);
   for(const leg of busLegs){
@@ -1312,7 +1326,7 @@ async function drawJourneyMap(d,opt){
       ]);
       if(bs&&as){
         layers.push(L.polyline([[bs.lat,bs.lon],[as.lat,as.lon]],{color:"#0b4f3a",weight:6,opacity:.85}));
-        layers.push(L.marker([(bs.lat+as.lat)/2,(bs.lon+as.lon)/2],{icon:L.divIcon({className:"",html:`<div style="background:#0b4f3a;color:#fff6e5;border:2.5px solid #17251f;box-shadow:2px 2px 0 #f2a007;border-radius:9px;padding:5px 9px;font-weight:900;font-family:Archivo;white-space:nowrap">${esc(leg.bus)}</div>`,iconSize:null})}).bindTooltip(leg.bus+" · "+leg.board+" → "+leg.alight));
+        layers.push(L.marker([(bs.lat+as.lat)/2,(bs.lon+as.lon)/2],{icon:L.divIcon({className:"",html:`<div style="background:#0b4f3a;color:#fff6e5;border:2.5px solid #17251f;box-shadow:2px 2px 0 #f2a007;border-radius:9px;padding:5px 9px;font-weight:900;font-family:Archivo;white-space:nowrap">${esc(leg.bus)}</div>`,iconSize:null})}).bindTooltip(esc(leg.bus+" · "+leg.board+" → "+leg.alight)));
         layers.push(L.polyline([A,[bs.lat,bs.lon]],{color:"#5c6b62",weight:4,dashArray:"2 9"}));
         layers.push(L.polyline([[as.lat,as.lon],B],{color:"#5c6b62",weight:4,dashArray:"2 9"}));
         bounds.push([bs.lat,bs.lon],[as.lat,as.lon]);
@@ -1359,6 +1373,7 @@ function showMore(){
       <p class="home-note">SSK BusLive by <b>SANJEEVA</b> · free, no login · works offline for the app shell; live data needs internet and is marked stale when old.</p>`,
     {sheet:"full",nav:"more"});
   updateHealth();
+  bindPlaceChips();
   $$("[data-more]").forEach(b=>b.onclick=()=>{
     ({dashboard:showDashboard,nearby:showNearby,departures:showNearbyDepartures,places:showSavedPlaces,filters:showFilters,layers:showLayers,a11y:showA11y,lang:showLanguage,advisories:showAdvisories,help:showHelp,sources:showSources})[b.dataset.more]?.();
   });
@@ -1497,7 +1512,7 @@ function showLanguage(){
       <button type="button" class="row" data-lang="${code}"><span class="route-badge">${code==="en"?"EN":code==="te"?"తె":"اردو"}</span>
       <span class="grow"><span class="title">${esc(name)}</span><span class="sub" style="display:block">${code==="ur"?"Full right-to-left layout":code==="te"?"తెలుగు ఇంటర్‌ఫేస్":"English interface"}</span></span>
       <span class="end">${lang===code?"●":"›"}</span></button>`).join("")}</div>
-    <div class="btn-row"><button type="button" class="btn wide" onclick="closeDialog()">${esc(t("close"))}</button></div>`);
+    <div class="btn-row"><button type="button" class="btn wide" data-close-dialog>${esc(t("close"))}</button></div>`);
   $$("[data-lang]").forEach(b=>b.onclick=()=>{ lang=b.dataset.lang; applyLang(); closeDialog(); refreshCurrent(); toast(LANG_NAMES[lang],true); });
 }
 function showAdvisories(){
@@ -1507,7 +1522,7 @@ function showAdvisories(){
       <div class="advisory-card"><b>${esc(a.place||"Hyderabad")} — ${esc(a.type||"advisory")}</b><br>
       ${esc(String(a.text||"").replace(/\s+/g," ").slice(0,700))}<br>
       <small>${esc(a.agency||"")} · affects ${(a.route_ids||[]).length} routes</small>
-      ${a.source_url?` · <a href="${esc(a.source_url)}" target="_blank" rel="noopener">Official post</a>`:""}
+      ${a.source_url?` · <a href="${/^https:/.test(a.source_url||"")?esc(a.source_url):"#"}" target="_blank" rel="noopener">Official post</a>`:""}
       <div class="btn-row"><button type="button" class="btn" data-adv-map>Show on map (traffic layer)</button></div></div>`).join("")
       :`<div class="empty">No active road advisories in the feed right now.</div>`),
     {sheet:"full",nav:"more"});
@@ -1525,7 +1540,7 @@ function showHelp(){
       <li>★ Save favourites, share any route/bus/stop/journey link, and set an alert for your bus.</li>
     </ul>
     <p>Free, no app, no login. Positions come from TGSRTC live tracking via open data. This is an independent SSK map, not TGSRTC's Gamyam app.</p>
-    <div class="btn-row"><button type="button" class="btn primary wide" onclick="closeDialog()">Got it</button></div>`);
+    <div class="btn-row"><button type="button" class="btn primary wide" data-close-dialog>Got it</button></div>`);
 }
 function showSources(){
   openDialog(`<h2>${esc(t("sources"))}</h2>
@@ -1537,14 +1552,14 @@ function showSources(){
       <li>Crowding research reference: Hyderabad Urban Observatory (IIIT-H). Live occupancy is not in the open feed and is never invented here.</li>
     </ul>
     <p><b>Honest limits:</b> many buses report GPS without a matched route in the open feed; depot, make, fare and live occupancy are not published there. BusLive labels scheduled vs live, derived speed, and stale data instead of guessing.</p>
-    <div class="btn-row"><button type="button" class="btn primary wide" onclick="closeDialog()">${esc(t("close"))}</button></div>`);
+    <div class="btn-row"><button type="button" class="btn primary wide" data-close-dialog>${esc(t("close"))}</button></div>`);
 }
 function suggestCorrection(subject,isReport=false){
   openDialog(`<h2>${isReport?"Report a problem":"Suggest a correction"}</h2>
     <p>About: <b>${esc(subject)}</b>. Write what is wrong. It is saved on this device and you can share it — BusLive has no server, so nothing is sent silently.</p>
     <textarea id="corrText" placeholder="e.g. This stop name board says… / bus was not at the shown place…"></textarea>
     <div class="btn-row">
-      <button type="button" class="btn wide" onclick="closeDialog()">${esc(t("close"))}</button>
+      <button type="button" class="btn wide" data-close-dialog>${esc(t("close"))}</button>
       <button type="button" class="btn primary wide" id="corrSend">Save & share</button>
     </div>`);
   $("#corrSend").onclick=async()=>{
@@ -1615,7 +1630,7 @@ function alertDialog(b){
     <label class="j-field"><span class="dotB"></span><input id="alertStop" placeholder="Your stop — e.g. Koti" autocomplete="off"></label>
     <h3 class="section-title">Alert when within</h3>
     <div class="seg3" id="alertMins">${[3,5,10].map(m=>`<button type="button" data-m="${m}" class="${m===5?"active":""}">${m} min</button>`).join("")}</div>
-    <div class="btn-row"><button type="button" class="btn wide" onclick="closeDialog()">${esc(t("close"))}</button>
+    <div class="btn-row"><button type="button" class="btn wide" data-close-dialog>${esc(t("close"))}</button>
     <button type="button" class="btn primary wide" id="alertSet">Set alert</button></div>`);
   let mins=5;
   $$("#alertMins button").forEach(x=>x.onclick=()=>{ mins=Number(x.dataset.m); $$("#alertMins button").forEach(y=>y.classList.toggle("active",y===x)); });
@@ -1656,7 +1671,7 @@ function showMapStyle(){
     ${[["standard","Standard","Streets & labels, warm paper"],["satellite","Satellite","Aerial imagery (Esri)"],["dark","Dark","Night-friendly dark map"]].map(([v,l,s])=>`
     <button type="button" class="row" data-style="${v}"><span class="route-badge">${v==="satellite"?"◉":v==="dark"?"☾":"☀"}</span>
     <span class="grow"><span class="title">${l}</span><span class="sub" style="display:block">${s}</span></span><span class="end">${state.mapStyle===v?"●":"›"}</span></button>`).join("")}
-    <div class="btn-row"><button type="button" class="btn wide" onclick="closeDialog()">${esc(t("close"))}</button></div>`);
+    <div class="btn-row"><button type="button" class="btn wide" data-close-dialog>${esc(t("close"))}</button></div>`);
   $$("[data-style]").forEach(b=>b.onclick=()=>{
     state.mapStyle=b.dataset.style; localStorage.setItem("buslive-mapstyle",state.mapStyle);
     setTiles(); closeDialog(); toast("Map style: "+b.dataset.style,true);
@@ -1679,7 +1694,7 @@ function setSavedPlace(kind){
   const label=PLACE_DEFS.find(x=>x[0]===kind)[1];
   openDialog(`<h2>${label}</h2><p>Type the stop or place name. One tap later plans a journey there.</p>
     <label class="j-field"><span class="dotB"></span><input id="placeInput" placeholder="e.g. Koti / Miyapur / your college stop" autocomplete="off"></label>
-    <div class="btn-row"><button type="button" class="btn wide" onclick="closeDialog()">${esc(t("close"))}</button>
+    <div class="btn-row"><button type="button" class="btn wide" data-close-dialog>${esc(t("close"))}</button>
     <button type="button" class="btn primary wide" id="placeSave">Save place</button></div>`);
   $("#placeSave").onclick=async()=>{
     const name=$("#placeInput").value.trim(); if(!name){ toast("Type a place first"); return; }
@@ -1808,7 +1823,7 @@ function bindChrome(){
   });
   $("#locBtn").onclick=()=>requestLocation(()=>showNearby());
   $("#focusDone").onclick=()=>goHome();
-  $("#compassBtn").onclick=()=>{ map.flyTo([17.42,78.47],11,{duration:state.a11y.motion?0:0.8}); toast("North up — Hyderabad overview"); };
+  $("#compassBtn").onclick=()=>{ flyToVisible([17.42,78.47],11); toast("North up — Hyderabad overview"); };
   $("#styleBtn").onclick=showMapStyle;
   $("#layersBtn").onclick=showLayers;
   $("#filtersBtn").onclick=showFilters;
@@ -1885,14 +1900,14 @@ async function boot(){
     navigator.serviceWorker.register("sw.js").catch(()=>{});
   }
 }
-window.openRoute=openRoute; window.openBus=openBus; window.openStop=openStop; window.closeDialog=closeDialog; window.state=state;
+/* no globals exposed: CSP-safe delegated handlers only */
 document.addEventListener("DOMContentLoaded",boot);
 
 /* ================= Corner audit additions (2026-12-16) =================
    Original implementation. Archive data: public reclaim.city dashboard
    JSON (data.json / ledger.json / buses.json) + traffic speeds API,
    credited in-app. Anything not published is labelled, never faked. */
-const DB_BASE=(location.hostname==="localhost"||location.hostname==="127.0.0.1")?"https://maps.reclaim.city/tgsrtc/db/":"/feed/db/"; /* archive JSON has no CORS: same-origin Vercel rewrite proxy in production */
+const DB_BASE="/feed/db/"; /* archive JSON has no CORS: same-origin Vercel rewrite proxy in production */
 let archiveCache=null, archivePromise=null;
 function loadArchive(){
   if(archiveCache) return Promise.resolve(archiveCache);
@@ -1905,16 +1920,16 @@ function loadArchive(){
       api("/alerts",{kind:"hotspots",limit:30}).catch(()=>null),
       api("/alerts",{kind:"cameras",limit:30}).catch(()=>null),
     ]).then(([data,ledger,fleet,speeds,hotspots,cameras])=>{
-      archiveCache={data,ledger,fleet,speeds,hotspots,cameras}; return archiveCache;
+      archiveCache={data,ledger,fleet,speeds,hotspots,cameras}; if(!data&&!ledger&&!fleet){archiveCache=null;archivePromise=null;} return archiveCache||{data,ledger,fleet,speeds,hotspots,cameras};
     });
   }
   return archivePromise;
 }
 function downloadCSV(name,rows){
-  const csv=rows.map(r=>r.map(v=>`"${String(v??"").replace(/"/g,'""')}"`).join(",")).join("\n");
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
-  a.download=name; a.click(); URL.revokeObjectURL(a.href);
+  const cell=v=>{ let t=String(v??""); if(/^[=+\-@]/.test(t)) t="'"+t; return '"'+t.replace(/"/g,'""')+'"'; };
+  const csv="\uFEFF"+rows.map(r=>r.map(cell).join(",")).join("\r\n");
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
   toast("CSV downloaded: "+name,true);
 }
 function tableHTML(headers,rows,limit=30){
@@ -2157,7 +2172,7 @@ function preparedSummaryDialog(title,summary){
       <button type="button" class="btn" id="prepCopy">Copy summary</button>
       <button type="button" class="btn" id="prepShare">↗ Share</button>
       <a class="btn" href="mailto:?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(summary)}">✉ Email it</a>
-      <button type="button" class="btn primary" onclick="closeDialog()">Done</button>
+      <button type="button" class="btn primary" data-close-dialog>Done</button>
     </div>`);
   const list=store.get("corrections",[]); list.unshift({subject:title,text:summary,at:Date.now()}); store.set("corrections",list);
   $("#prepCopy").onclick=async()=>{ try{await navigator.clipboard.writeText(summary);toast("Summary copied",true);}catch{toast(summary);} };
@@ -2200,7 +2215,7 @@ function suggestCorrection(subject,isReport=false){
     <label class="home-note">Reviewer note</label>
     <textarea id="corrText" placeholder="What should change, and how do you know? (board photo, daily travel…)"></textarea>
     <div class="btn-row">
-      <button type="button" class="btn wide" onclick="closeDialog()">${esc(t("close"))}</button>
+      <button type="button" class="btn wide" data-close-dialog>${esc(t("close"))}</button>
       <button type="button" class="btn primary wide" id="corrSend">${isReport?"Prepare report":"Send for review (prepare summary)"}</button>
     </div>`);
   let repKind="Wrong location";
@@ -2263,7 +2278,7 @@ document.addEventListener("click",e=>{
   openDialog(`<h2>🔔 Traffic alerts — ${esc(label)}</h2>
     <p>BusLive will alert you in-app (and with a browser notification if you allow it) when a road advisory affects this ${esc(kind)}. Works while the page is open or installed — no account, no server push. That limit is stated honestly.</p>
     <p>Notification permission: <b>${"Notification" in window?Notification.permission:"not supported"}</b></p>
-    <div class="btn-row"><button type="button" class="btn wide" onclick="closeDialog()">Not now</button>
+    <div class="btn-row"><button type="button" class="btn wide" data-close-dialog>Not now</button>
     <button type="button" class="btn primary wide" id="notifyConfirm">Turn on notify</button></div>`);
   $("#notifyConfirm").onclick=async()=>{
     if("Notification" in window&&Notification.permission==="default"){ try{await Notification.requestPermission();}catch{} }
@@ -2322,7 +2337,7 @@ function showAdvisoryDetail(a){
         <a class="btn" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}">Facebook</a>
         <button type="button" class="btn" id="advCopy">Copy link</button>
       </div>
-      ${a.source_url?`<details class="advisory-card"><summary><b>Source</b></summary><p>${esc(a.agency||"Traffic Police")} official post: <a href="${esc(a.source_url)}" target="_blank" rel="noopener">open source</a></p></details>`:""}`,
+      ${a.source_url?`<details class="advisory-card"><summary><b>Source</b></summary><p>${esc(a.agency||"Traffic Police")} official post: <a href="${/^https:/.test(a.source_url||"")?esc(a.source_url):"#"}" target="_blank" rel="noopener">open source</a></p></details>`:""}`,
     {sheet:"half",nav:"more"});
   $$("[data-adv-route]").forEach(b=>b.onclick=()=>openRoute(b.dataset.advRoute));
   $("#advBack").onclick=()=>{ clearAdvisoryDrawing(); showAdvisories(); };
@@ -2609,7 +2624,7 @@ function installRoadTap(){
           <span class="route-badge">⌖</span><span class="grow"><span class="title">${esc(s.name)}</span>
           <span class="sub" style="display:block">${s.walk_m} m · routes ${(s.routes||[]).slice(0,6).join(", ")}</span></span><span class="end">›</span></button>`).join("")}
         <div class="quick-chips">${routes.map(r=>`<button type="button" class="chip" data-road-route="${esc(r)}">${esc(r)}</button>`).join("")}</div>
-        <div class="btn-row"><button type="button" class="btn wide" onclick="closeDialog()">Close</button></div>`);
+        <div class="btn-row"><button type="button" class="btn wide" data-close-dialog>Close</button></div>`);
       $$("[data-road-stop]").forEach(b=>b.onclick=()=>{closeDialog();openStop(JSON.parse(b.dataset.roadStop));});
       $$("[data-road-route]").forEach(b=>b.onclick=()=>{closeDialog();openRoute(b.dataset.roadRoute);});
     }catch{}

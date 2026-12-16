@@ -404,3 +404,27 @@ body.text-xlarge .row .title,body.text-xlarge .btn{overflow-wrap:anywhere}
 @media (min-width:900px){#trafficLegend{left:452px;bottom:24px}}
 
 #focusDone{white-space:nowrap;font-size:.92rem;padding:10px 16px;max-width:calc(100vw - 32px)}
+
+/* ===== QA fix pass 2026-12-16 (logo + desktop parity) ===== */
+:root{--top-h:66px}
+.brand-logo{width:52px;height:52px;object-fit:contain}
+.boot-logo{width:auto;max-width:62%;max-height:36dvh;object-fit:contain}
+.boot-plate{max-height:92dvh;overflow:auto}
+#sheetHandle{min-height:44px}
+@media (max-width:520px){.brand-logo{width:46px;height:46px}}
+@media (min-width:900px){
+  /* controls pinned physical right on desktop so RTL never covers the panel */
+  #mapControls{left:auto;right:8px}
+  #legendCard{left:auto;right:68px}
+  #toast{bottom:96px}
+  #trafficLegend{bottom:24px}
+  #focusDone{right:96px}
+  #scopeSeg{right:96px}
+}
+@media (max-width:899px){
+  body.sheet-half #legendCard,body.sheet-full #legendCard,
+  body.sheet-half #trafficLegend,body.sheet-full #trafficLegend{opacity:0;pointer-events:none}
+  #legendCard,#trafficLegend{transition:opacity .22s}
+  #toast{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 268px)}
+  body.sheet-half #toast,body.sheet-full #toast{bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 14px)}
+}

@@ -7,33 +7,38 @@
 <meta name="description" content="Every TGSRTC bus in Telangana on one live map. Find your bus by route, stop, bus number or journey — free, no app, mobile-first. Built by SANJEEVA (SSK).">
 <meta name="theme-color" content="#0b4f3a">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon-32.png" sizes="32x32" type="image/png">
-<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-32.png?v=6" sizes="32x32" type="image/png">
+<link rel="icon" href="logo-mark.png?v=6" sizes="256x256" type="image/png">
+<link rel="preload" as="image" href="logo-mark.png?v=6">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=6">
 <meta property="og:type" content="website">
 <meta property="og:title" content="SSK BusLive — Telangana Live Buses">
 <meta property="og:description" content="Track any TGSRTC bus live in Hyderabad and across Telangana: route, stop, bus number or journey. Free, no login.">
-<meta property="og:image" content="og-image.png">
+<meta property="og:image" content="https://ssk-buslive.vercel.app/og-image.png">
+<meta property="og:url" content="https://ssk-buslive.vercel.app/">
+<meta name="twitter:image" content="https://ssk-buslive.vercel.app/og-image.png">
+<link rel="canonical" href="https://ssk-buslive.vercel.app/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&family=Noto+Sans+Telugu:wght@500;700&family=Noto+Nastaliq+Urdu:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
 <div id="app">
-  <div id="map" role="application" aria-label="Live map of TGSRTC buses in Telangana"></div>
+  <div id="map" role="region" aria-label="Live map of TGSRTC buses in Telangana"></div>
 
   <!-- Top enamel sign bar -->
   <header id="topbar">
     <div class="brand" aria-label="SSK BusLive">
-      <img class="brand-logo" src="logo-mark.png" alt="TGSRTC SSK BUS logo" width="44" height="44">
+      <img class="brand-logo" src="logo-mark.png?v=6" alt="TGSRTC SSK BUS logo" width="52" height="52">
       <span class="brand-text"><strong>SSK BusLive</strong><small data-i18n="tagline">Telangana live buses</small></span>
     </div>
-    <button id="livePill" class="live-pill" type="button" aria-live="polite" title="Live buses">
+    <button id="livePill" class="live-pill" type="button" title="Live buses">
       <span class="live-dot" aria-hidden="true"></span><span id="liveCount">…</span><span data-i18n="live">LIVE</span>
     </button>
-    <button id="langBtn" class="top-btn" type="button" aria-haspopup="menu"><span data-i18n="language">Language</span><strong id="langCurrent">English</strong></button>
+    <button id="langBtn" class="top-btn" type="button" aria-haspopup="dialog"><span data-i18n="language">Language</span><strong id="langCurrent">English</strong></button>
   </header>
 
   <div id="staleBanner" class="stale-banner" hidden></div>
@@ -83,7 +88,7 @@
 
   <div id="bootLoader">
     <div class="boot-plate">
-      <img class="boot-logo" src="logo-full.png" alt="TGSRTC SSK BUS — బస్సు ఏడ ఉంది?" width="180">
+      <img class="boot-logo" src="logo-full.png?v=6" alt="TGSRTC SSK BUS — బస్సు ఏడ ఉంది?" width="180">
       <strong>SSK BusLive</strong>
       <p id="bootMsg">Loading live buses across Telangana…</p>
       <div class="boot-bar"><span id="bootBarFill"></span></div>
@@ -91,7 +96,8 @@
     </div>
   </div>
 </div>
+<noscript><div style="position:fixed;inset:0;background:#083c2c;color:#fff6e5;display:grid;place-items:center;padding:24px;text-align:center;font-family:sans-serif"><div><h1>SSK BusLive</h1><p>Live buses need JavaScript. Please enable it and reload.</p></div></div></noscript>
 <script src="vendor/leaflet/leaflet.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
