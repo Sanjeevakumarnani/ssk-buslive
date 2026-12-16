@@ -1,0 +1,3 @@
+Contact: https://www.linkedin.com/in/ssksanjeevakumar
+Preferred-Languages: en, te
+Canonical: /.well-known/security.txt

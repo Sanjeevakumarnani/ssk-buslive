@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SSK BusLive — Telangana Live Buses | TGSRTC live map</title>
+<meta name="description" content="Every TGSRTC bus in Telangana on one live map. Find your bus by route, stop, bus number or journey — free, no app, mobile-first. Built by SANJEEVA (SSK).">
+<meta name="theme-color" content="#0b4f3a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="SSK BusLive — Telangana Live Buses">
+<meta property="og:description" content="Track any TGSRTC bus live in Hyderabad and across Telangana: route, stop, bus number or journey. Free, no login.">
+<meta property="og:image" content="og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&family=Noto+Sans+Telugu:wght@500;700&family=Noto+Nastaliq+Urdu:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <div id="map" role="application" aria-label="Live map of TGSRTC buses in Telangana"></div>
+
+  <!-- Top enamel sign bar -->
+  <header id="topbar">
+    <div class="brand" aria-label="SSK BusLive">
+      <img class="brand-logo" src="logo.svg" alt="" width="44" height="44">
+      <span class="brand-text"><strong>SSK BusLive</strong><small data-i18n="tagline">Telangana live buses</small></span>
+    </div>
+    <button id="livePill" class="live-pill" type="button" aria-live="polite" title="Live buses">
+      <span class="live-dot" aria-hidden="true"></span><span id="liveCount">…</span><span data-i18n="live">LIVE</span>
+    </button>
+    <button id="langBtn" class="top-btn" type="button" aria-haspopup="menu"><span data-i18n="language">Language</span><strong id="langCurrent">English</strong></button>
+  </header>
+
+  <div id="staleBanner" class="stale-banner" hidden></div>
+  <div id="advisoryBanner" class="advisory-banner" hidden></div>
+
+  <!-- Segmented All / City / District -->
+  <div id="scopeSeg" role="tablist" aria-label="Bus area">
+    <button type="button" data-scope="all" class="seg active"><span data-i18n="all">All</span><b id="countAll"></b></button>
+    <button type="button" data-scope="city" class="seg"><span data-i18n="city">City</span><b id="countCity"></b></button>
+    <button type="button" data-scope="district" class="seg"><span data-i18n="district">District</span><b id="countDistrict"></b></button>
+  </div>
+
+  <!-- Map side controls -->
+  <div id="mapControls">
+    <button type="button" id="compassBtn" class="map-ctl compass" title="Reset view to north / Hyderabad overview" aria-label="Compass — reset view north"><span class="ctl-ico" aria-hidden="true">➤</span><span>North</span></button>
+    <button type="button" id="locBtn" class="map-ctl"><span class="ctl-ico" aria-hidden="true">◎</span><span data-i18n="nearMe">Near me</span></button>
+    <button type="button" id="styleBtn" class="map-ctl"><span class="ctl-ico" aria-hidden="true">◐</span><span>Style</span></button>
+    <button type="button" id="layersBtn" class="map-ctl"><span class="ctl-ico" aria-hidden="true">▦</span><span data-i18n="layers">Layers</span></button>
+    <button type="button" id="filtersBtn" class="map-ctl"><span class="ctl-ico" aria-hidden="true">⛃</span><span data-i18n="filters">Filters</span></button>
+    <button type="button" id="legendBtn" class="map-ctl"><span class="ctl-ico" aria-hidden="true">☰</span><span data-i18n="legend">Legend</span></button>
+    <div id="zoomCtl" hidden>
+      <button type="button" id="zoomIn" aria-label="Zoom in">+</button>
+      <button type="button" id="zoomOut" aria-label="Zoom out">−</button>
+    </div>
+  </div>
+
+  <div id="legendCard" hidden></div>
+  <button type="button" id="focusDone" hidden>✓ Done — exit route view</button>
+
+  <!-- Bottom sheet / left panel -->
+  <section id="sheet" data-state="peek" aria-label="BusLive panel">
+    <div id="sheetHandle" role="button" tabindex="0" aria-label="Expand or collapse panel"><span></span></div>
+    <div id="sheetBody"></div>
+  </section>
+
+  <!-- Bottom navigation -->
+  <nav id="bottomNav" aria-label="Main">
+    <button type="button" data-nav="map" class="active"><span aria-hidden="true">⌖</span><span data-i18n="navMap">Map</span></button>
+    <button type="button" data-nav="search"><span aria-hidden="true">⌕</span><span data-i18n="navSearch">Search</span></button>
+    <button type="button" data-nav="journey"><span aria-hidden="true">⇄</span><span data-i18n="navJourney">Journey</span></button>
+    <button type="button" data-nav="saved"><span aria-hidden="true">★</span><span data-i18n="navSaved">Saved</span></button>
+    <button type="button" data-nav="more"><span aria-hidden="true">☰</span><span data-i18n="navMore">More</span></button>
+  </nav>
+
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <div id="dialogRoot"></div>
+
+  <div id="bootLoader">
+    <div class="boot-plate">
+      <div class="boot-bus" aria-hidden="true"><svg viewBox="0 0 48 32" width="72" height="48"><rect x="2" y="3" width="44" height="20" rx="4" fill="#f2a007"/><rect x="6" y="7" width="36" height="8" rx="2" fill="#0b4f3a"/><circle cx="13" cy="26" r="4" fill="#0b4f3a"/><circle cx="35" cy="26" r="4" fill="#0b4f3a"/></svg></div>
+      <strong>SSK BusLive</strong>
+      <p id="bootMsg">Loading live buses across Telangana…</p>
+      <div class="boot-bar"><span id="bootBarFill"></span></div>
+      <p class="boot-sub">Free · No app · No login</p>
+    </div>
+  </div>
+</div>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
