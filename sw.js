@@ -1,8 +1,8 @@
 /* SSK BusLive service worker: app-shell cache; live data always network-first and never faked offline. */
-const CACHE = "ssk-buslive-v4";
+const CACHE = "ssk-buslive-v5";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "manifest.webmanifest", "logo-mark.png", "icons/icon-192.png", "icons/icon-512.png", "vendor/leaflet/leaflet.css", "vendor/leaflet/leaflet.js"];
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(SHELL.map(u => c.add(u)))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));

@@ -2,7 +2,7 @@
 /* SSK BusLive — Telangana Live Buses. Original app by SANJEEVA (SSK).
    Open data: reclaim.city live files + transit API (credited in-app). */
 const API = "https://api.reclaim.city/transit/v1";
-const LIVE_URL = "https://maps.reclaim.city/tgsrtc/live/vehicles.json";
+const LIVE_URL = "https://maps.reclaim.city/tgsrtc/rt/vehicle_positions.json"; /* GTFS-RT JSON: CORS-enabled (live/vehicles.json has no CORS header, browsers block it) */
 const INFO_URL = "https://maps.reclaim.city/tgsrtc/rt/vehicles_info.json";
 const STATUS_URL = "https://maps.reclaim.city/tgsrtc/rt/status.json";
 const $ = (s, r=document) => r.querySelector(s);
@@ -386,20 +386,23 @@ function clearRouteDrawing(){
 }
 
 /* ---------------- live data ---------------- */
+let liveRetryTimer=null, liveRetryDelay=5000;
 async function loadLive(first=false){
   try{
-    const [veh,status] = await Promise.all([
+    const [veh,info,status] = await Promise.all([
       fetchJSON(LIVE_URL),
+      fetchJSON(INFO_URL).catch(()=>null),
       fetchJSON(STATUS_URL).catch(()=>null),
     ]);
-    const cols=veh.cols||[];
-    const idx=Object.fromEntries(cols.map((c,i)=>[c,i]));
     const prev=state.byReg;
-    state.feedT=veh.t||nowS(); state.lastFetch=Date.now(); state.status=status;
-    state.buses=(veh.buses||[]).map(r=>{
-      const b={id:r[idx.id],veh:String(r[idx.veh]||""),lat:r[idx.lat],lon:r[idx.lon],brg:r[idx.brg],spd:r[idx.spd],t:r[idx.t],type:r[idx.type],depot:r[idx.depot],plat:r[idx.plat],plon:r[idx.plon],pt:r[idx.pt],st:r[idx.st],parked:r[idx.parked]};
+    state.feedT=Number(veh.header?.timestamp)||nowS(); state.lastFetch=Date.now(); state.status=status;
+    const infoV=info?.v||{};
+    state.buses=(veh.entity||[]).map(e=>{
+      const v=e.vehicle||{}, p=v.position||{}, inf=infoV[e.id]||{};
+      const spdKmh=p.speed!=null?Math.round(p.speed*3.6):null;
+      const b={id:e.id,veh:String(v.vehicle?.label||v.vehicle?.licensePlate||""),lat:p.latitude,lon:p.longitude,brg:p.bearing,spd:spdKmh,t:Number(v.timestamp)||state.feedT,type:inf.service||"",depot:inf.depot||"",st:(spdKmh>1?"M":"S"),parked:null,info:inf,routeLabel:inf.route||undefined};
       const old=prev.get(b.veh);
-      if(old){ b.info=old.info; b.routeLabel=old.routeLabel; b.derivedSpeed=old.derivedSpeed;
+      if(old){ b.routeLabel=b.routeLabel||old.routeLabel; b.derivedSpeed=old.derivedSpeed;
         if(old.t!==b.t && old.lat!==undefined){
           const dt=b.t-old.t, dist=haversine(old.lat,old.lon,b.lat,b.lon);
           if(dt>5&&dt<900&&dist<20000) b.derivedSpeed=Math.round(dist/dt*3.6);
@@ -407,15 +410,19 @@ async function loadLive(first=false){
       }
       return b;
     }).filter(b=>b.veh && isFinite(b.lat) && isFinite(b.lon));
+    if(!state.buses.length) throw new Error("empty feed");
     state.byReg=new Map(state.buses.map(b=>[b.veh,b]));
     updateCounts(); busCanvas?.redraw(); updateHealth();
     if(state.followReg){ const b=state.byReg.get(state.followReg); if(b) map.panTo([b.lat,b.lon],{animate:!state.a11y.motion}); }
     checkAlertWatch();
     $("#staleBanner").hidden=true;
-    if(first) loadInfo();
+    liveRetryDelay=5000; clearTimeout(liveRetryTimer);
     return true;
   }catch(e){
-    showStale("Could not refresh live buses. "+(state.lastFetch?("Showing last update from "+new Date(state.lastFetch).toLocaleTimeString("en-IN")+"."):"Check your connection."));
+    showStale("Could not load live buses yet — retrying automatically. "+(state.lastFetch?("Showing last update from "+new Date(state.lastFetch).toLocaleTimeString("en-IN")+"."):"Check your connection."));
+    clearTimeout(liveRetryTimer);
+    liveRetryTimer=setTimeout(()=>loadLive(),liveRetryDelay);
+    liveRetryDelay=Math.min(liveRetryDelay*2,60000);
     return false;
   }
 }
@@ -1885,7 +1892,7 @@ document.addEventListener("DOMContentLoaded",boot);
    Original implementation. Archive data: public reclaim.city dashboard
    JSON (data.json / ledger.json / buses.json) + traffic speeds API,
    credited in-app. Anything not published is labelled, never faked. */
-const DB_BASE="https://maps.reclaim.city/tgsrtc/db/";
+const DB_BASE=(location.hostname==="localhost"||location.hostname==="127.0.0.1")?"https://maps.reclaim.city/tgsrtc/db/":"/feed/db/"; /* archive JSON has no CORS: same-origin Vercel rewrite proxy in production */
 let archiveCache=null, archivePromise=null;
 function loadArchive(){
   if(archiveCache) return Promise.resolve(archiveCache);
