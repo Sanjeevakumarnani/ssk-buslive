@@ -1,6 +1,6 @@
 # SSK BusLive — Telangana Live Buses
 
-<img src="logo.svg" alt="SSK BusLive logo — marigold bus with SSK destination board" width="120">
+<img src="logo-full.png" alt="TGSRTC SSK BUS logo by SANJEEVA — బస్సు ఏడ ఉంది?" width="220">
 
 **Live: https://ssk-buslive.vercel.app** · Built by SANJEEVA (SSK) · 78/78 verification checks passed
 
